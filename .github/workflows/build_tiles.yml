@@ -1,0 +1,58 @@
+name: Build ortho tiles (quarterly)
+
+# Rebuilds the Web-Mercator mirror of the Jerusalem muni quarterly
+# orthophoto (Oranim district only) whenever a NEW quarter appears on
+# gisviewer. Runs monthly as a probe; the build itself happens only when
+# the newest quarter differs from the one recorded in gh-pages/quarter.json.
+# The pyramid is force-pushed as a single orphan commit to gh-pages, so the
+# repo never accumulates old quarters (history stays on the muni server).
+
+on:
+  schedule:
+    - cron: '0 3 15 * *'   # Monthly, 15th 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install numpy pillow pyproj
+
+      - name: Check for a new quarter
+        id: probe
+        run: |
+          NEW=$(python -c "import build_ortho_tiles as b; print(b.newest_quarter() or '')")
+          CUR=$(curl -sf https://${{ github.repository_owner }}.github.io/oranim-ortho-tiles/quarter.json | python -c "import json,sys; print(json.load(sys.stdin).get('service',''))" || echo "")
+          echo "new=$NEW" >> $GITHUB_OUTPUT
+          echo "cur=$CUR" >> $GITHUB_OUTPUT
+          echo "newest on server: $NEW | currently published: $CUR"
+
+      - name: Build tile pyramid
+        if: steps.probe.outputs.new != '' && steps.probe.outputs.new != steps.probe.outputs.cur
+        run: python build_ortho_tiles.py ${{ steps.probe.outputs.new }}
+
+      - name: Publish to gh-pages (single orphan commit)
+        if: steps.probe.outputs.new != '' && steps.probe.outputs.new != steps.probe.outputs.cur
+        run: |
+          mkdir -p publish
+          cp -r tiles publish/tiles
+          cp quarter.json publish/
+          cd publish
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "tiles: ${{ steps.probe.outputs.new }}"
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages

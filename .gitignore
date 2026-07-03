@@ -1,0 +1,5 @@
+cache/
+tiles/
+_test_tile.jpg
+__pycache__/
+quarter.json
